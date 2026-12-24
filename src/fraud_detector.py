@@ -169,9 +169,6 @@ class FraudRiskScorer:
         if 'Latitude' in df.columns and 'Longitude' in df.columns:
             df['__latr'] = df['Latitude'].round(3)
             df['__lonr'] = df['Longitude'].round(3)
-        else:
-            df['__latr'] = 0
-            df['__lonr'] = 0
         
         df['__amt'] = pd.to_numeric(df['InitialApprovalAmount'], errors='coerce').fillna(0)
         df['__jobs'] = pd.to_numeric(df['JobsReported'], errors='coerce').fillna(0)

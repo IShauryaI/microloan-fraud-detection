@@ -67,3 +67,5 @@ reports/
 airflow.cfg
 airflow.db
 logs/
+output/
+*.duckdb
