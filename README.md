@@ -1,247 +1,73 @@
-# Microloan Fraud Detection System
+# Microloan Risk Detection
 
-A comprehensive fraud detection system for microloan applications using data warehousing techniques, machine learning, and automated ETL pipelines.
+This project finds small business loans that are likely to go unpaid. It reads all 11.4 million loans from the US Paycheck Protection Program (PPP), studies the ones between $10,000 and $20,000, and ranks them so a reviewer can start with the riskiest.
 
-## Overview
+## Results
 
-This project analyzes over 11 million PPP (Paycheck Protection Program) loan records to develop and validate fraud detection methodologies applicable to microloan systems. Using a combination of rule-based scoring and machine learning approaches, the system identifies potentially fraudulent loan applications through pattern recognition and anomaly detection.
+Run on every loan the US government published. The full output is in [results/results.json](results/results.json).
 
-## Key Features
+| | |
+|---|---|
+| Loans read | 11,468,190 |
+| Loans between $10,000 and $20,000 | 2,413,216 |
+| Time to read everything, train and test twice | 43 seconds on a 14-core Mac |
 
-- **Automated ETL Pipeline**: Apache Airflow orchestrated data processing workflows
-- **Rule-Based Fraud Scoring**: 15+ fraud indicators including geo-clustering, identity patterns, and application velocity
-- **Machine Learning Classification**: XGBoost-based fraud detection with feature engineering
-- **Interactive Analytics**: Comprehensive visualization dashboards for fraud pattern analysis
-- **Scalable Architecture**: Modular design supporting batch processing of millions of records
+| Test | Loans held back at random | Later loans only (from 15 April 2021) |
+|---|---|---|
+| ROC AUC (0.5 is guessing, 1 is perfect) | **0.855** | 0.674 |
+| Unpaid loans found in the riskiest 5% | 29.8% | 14.5% |
+| Share of loans to check to find 80% of the unpaid ones | 28.5% | 64.1% |
 
-## Architecture
+Checking loans at random, you would need to look at 80% of them to find 80% of the unpaid ones. The model needs 28.5%, which is **64% less manual review**.
 
-```
-┌─────────────────┐ ┌──────────────────┐ ┌─────────────────┐
-│ Raw Data        │────│ ETL Pipeline     │────│ Data Warehouse  │
-│ (PPP Loans)     │    │ (Apache Airflow) │    │ (Processed)     │
-└─────────────────┘    └──────────────────┘    └─────────────────┘
-                         │                       │
-                         ▼                       ▼
-                       ┌──────────────────┐    ┌─────────────────┐
-                       │ Fraud Scoring    │────│ ML Training     │
-                       │ (Rule-Based)     │    │ (XGBoost)       │
-                       └──────────────────┘    └─────────────────┘
-                         │                       │
-                         ▼                       ▼
-                       ┌──────────────────┐    ┌─────────────────┐
-                       │ Risk Reports     │    │ Model Outputs   │
-                       │ & Visualizations │    │ & Predictions   │
-                       └──────────────────┘    └─────────────────┘
-```
+**Where it struggles:** it is much weaker on later loans. Lenders and rules changed in spring 2021, so patterns from earlier months no longer fit as well. A real system would need regular retraining.
 
-## Project Structure
+## What the model learns
 
-```
-microloan-fraud-detection/
-├── README.md
-├── requirements.txt
-├── .gitignore
-├── src/
-│   ├── fraud_detector.py      # Main fraud scoring engine
-│   ├── model_trainer.py       # ML model training and evaluation
-│   ├── data_analyzer.py       # Data analysis and visualization
-│   └── utils/
-│       └── data_processing.py
-├── airflow_dags/
-│   └── fraud_detection_dag.py # Airflow pipeline definition
-├── docker/
-│   ├── Dockerfile
-│   └── docker-compose.yml
-├── data/
-│   ├── raw/                   # Original dataset files
-│   ├── processed/             # Cleaned and transformed data
-│   └── outputs/               # Risk scores and model results
-├── notebooks/
-│   └── exploratory_analysis.ipynb
-├── docs/
-│   ├── project_proposal.pdf
-│   └── final_report.pdf
-└── tests/
-    └── test_fraud_detector.py
-```
+"Unpaid" means the lender later charged the loan off. That is a real outcome in the public data. It is a warning sign, but **it is not proof of fraud**, and no public list says which of these loans were fraud.
 
-## Installation
+An earlier version of this project reported a ROC AUC of 0.96. That score was not a fair test: loans were labeled "fraud" by a set of rules, and the model was then given the result of those same rules. That code is kept in [legacy](legacy) for reference.
 
-### Local Setup
+Some fields are left out on purpose:
 
-1. **Clone the repository**
-```bash
-git clone https://github.com/IShauryaI/microloan-fraud-detection.git
-cd microloan-fraud-detection
-```
+- **Loan term and forgiveness.** They were changed after a loan went unpaid. With the term included, the score jumps to 0.999, because the field gives away the answer.
+- **Race, ethnicity, gender and veteran status.** They must not affect a decision about a loan.
+- **Later activity.** Counts, such as loans at the same address, only look at the same day or earlier.
 
-2. **Create virtual environment**
-```bash
-python -m venv fraud_detection_env
-source fraud_detection_env/bin/activate  # On Windows: fraud_detection_env\Scripts\activate
-```
+## Run it
 
-3. **Install dependencies**
+1. Download the 13 CSV files (about 5 GB) from [data.sba.gov](https://data.sba.gov/dataset/ppp-foia) into `data/raw`.
+2. Run:
+
 ```bash
 pip install -r requirements.txt
+python -m src.pipeline "data/raw/*.csv" --out output
 ```
 
-### Docker Setup
+With Docker:
 
 ```bash
-cd docker/
-docker-compose up --build
+docker build -f docker/Dockerfile -t microloan .
+docker run --rm -v "$PWD/data:/app/data:ro" microloan "data/raw/*.csv"
 ```
 
-## Usage
+With Airflow, set `MICROLOAN_HOME` to this folder and copy or link `airflow_dags` into your DAGs folder. The `microloan_risk` job checks the files, builds features, trains, and stops if the new model is worse than expected. It was tested with Airflow 3.
 
-### 1. Data Processing and Fraud Scoring
+## How it works
+
+| File | What it does |
+|---|---|
+| `src/features.py` | Reads the CSV files with DuckDB and builds 31 columns per loan |
+| `src/model.py` | Trains an XGBoost model and tests it in two ways |
+| `src/pipeline.py` | Runs both steps from the command line |
+| `src/fraud_detector.py` | The original rule-based risk score, which explains single loans |
+| `airflow_dags/` | The scheduled job |
+| `tests/` | Tests that use made-up loans, so they need no download |
 
 ```bash
-# Run fraud detection on dataset
-python src/fraud_detector.py data/raw/ppp_data.csv data/outputs/fraud_scores.csv
-
-# Or use the complete pipeline
-python -m src.main --input data/raw/ --output data/outputs/
+python -m pytest
 ```
 
-### 2. Model Training
+## Background
 
-```bash
-# Train XGBoost classifier
-python src/model_trainer.py --train-data data/processed/training_set.csv --output models/fraud_classifier.joblib
-```
-
-### 3. Generate Analytics Dashboard
-
-```bash
-# Create fraud analysis visualizations
-python src/data_analyzer.py --scores data/outputs/fraud_scores.csv --output reports/
-```
-
-### 4. Run Complete Pipeline with Airflow
-
-```bash
-# Start Airflow scheduler
-airflow scheduler
-
-# Trigger fraud detection DAG
-airflow dags trigger fraud_detection_pipeline
-```
-
-## Fraud Detection Methodology
-
-### Rule-Based Scoring Components
-
-The system evaluates multiple fraud indicators, each contributing to an overall risk score:
-
-| **Category** | **Indicators** | **Risk Points** |
-|--------------|---------------|----------------|
-| **Identity Patterns** | Suspicious business names, fake identifiers | 5-15 points |
-| **Address Analysis** | Residential vs commercial, address clustering | 8-18 points |
-| **Financial Ratios** | Loan amount per employee, round number detection | 15-30 points |
-| **Geographic Clustering** | Multiple businesses at same location | 18 points |
-| **Temporal Patterns** | Application velocity, batch submissions | 15-25 points |
-| **Data Quality** | Missing demographics, incomplete information | 10 points |
-
-### Machine Learning Enhancement
-
-- **Algorithm**: XGBoost Classifier with hyperparameter optimization
-- **Features**: 50+ engineered features from rule-based analysis and raw data
-- **Performance**: 96% ROC-AUC, 60.5% overall accuracy
-- **Class Balancing**: Addresses severe class imbalance (fraud rate ~6.5%)
-
-## Results and Performance
-
-### Dataset Statistics
-
-- **Total Records**: 11+ million PPP loan applications
-- **Analysis Focus**: Loans between $10,000-$20,000 (2+ million records)
-- **Fraud Cases Identified**: 785,365 high-risk applications
-- **Processing Time**: ~45 minutes for complete pipeline
-
-### Model Performance
-
-```
-ROC-AUC Score: 0.958
-Average Precision: 0.577
-Overall Accuracy: 60.5%
-Fraud Class Precision: 0.127
-Fraud Class Recall: 0.998
-F1-Score (Fraud): 0.225
-```
-
-### Key Findings
-
-- **Geographic Hotspots**: California, Texas, Florida show highest fraud concentrations
-- **Temporal Patterns**: Fraud applications peaked during program launch periods
-- **Risk Indicators**: Single-employee businesses and residential addresses strong predictors
-- **Application Velocity**: Batch submissions and sequential loan numbers indicate organized fraud
-
-## Known Limitations
-
-### Technical Limitations
-
-- **Memory Constraints**: Large datasets (>2M records) may cause OOM errors
-- **Processing Speed**: Complex scoring rules require optimization for real-time use
-- **Model Performance**: High false positive rate needs improvement for production use
-
-### Data Quality Issues
-
-- **Class Imbalance**: Severe fraud underrepresentation affects ML performance
-- **Feature Engineering**: Limited to transaction data, missing behavioral signals
-- **Temporal Validation**: No forward-looking validation on fraud evolution
-
-### Scalability Concerns
-
-- **Single-Machine Processing**: Current architecture doesn't support distributed computing
-- **Database Integration**: File-based processing limits query performance
-- **Real-Time Capabilities**: Batch processing unsuitable for live fraud detection
-
-## Future Improvements
-
-### Technical Enhancements
-
-- Implement streaming data processing with Kafka/Spark
-- Add database backend (PostgreSQL/MongoDB) for better data management
-- Develop REST API for real-time fraud scoring
-- Create web-based dashboard for fraud investigation workflow
-
-### Model Improvements
-
-- Address class imbalance with SMOTE/advanced sampling techniques
-- Implement ensemble methods combining multiple algorithms
-- Add unsupervised anomaly detection for unknown fraud patterns
-- Integrate deep learning approaches for sequence analysis
-
-### Operational Features
-
-- Add model drift detection and automated retraining
-- Implement A/B testing framework for rule optimization
-- Create fraud investigator feedback loop
-- Develop compliance reporting and audit trails
-
-## Contributing
-
-1. Fork the repository
-2. Create feature branch (`git checkout -b feature/improvement`)
-3. Commit changes (`git commit -am 'Add improvement'`)
-4. Push to branch (`git push origin feature/improvement`)
-5. Create Pull Request
-
-## License
-
-This project is licensed under the MIT License - see the LICENSE file for details.
-
-## Academic Context
-
-This project was developed as part of advanced data mining coursework, focusing on practical applications of data warehousing techniques in financial fraud detection. The research demonstrates the integration of traditional business intelligence approaches with modern machine learning methodologies.
-
-**Authors**: Timothy Eric Dare, Ahmet Furkan Eren, Shaurya Parshad, K. Sridharan Shrinicketh, Bala Kishore Mokhamatla, Ayeshkant Mallick
-
-## Contact
-
-For questions about this project or potential collaboration opportunities, please reach out via GitHub Issues.
-
-**⚠️ Disclaimer**: This system is designed for research and educational purposes. Any production deployment requires additional validation, compliance review, and performance optimization.
+This grew out of a course project and research paper at the University of Windsor on using data warehousing to find risky microloans.
