@@ -1,42 +1,11 @@
-# Use Python 3.9 slim image as base
-FROM python:3.9-slim
-
-# Set working directory
+# Build from the repository root: docker build -f docker/Dockerfile -t microloan .
+FROM python:3.12-slim
+RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
-
-# Set environment variables
-ENV PYTHONPATH=/app
-ENV PYTHONUNBUFFERED=1
-
-# Install system dependencies
-RUN apt-get update && apt-get install -y \
-    gcc \
-    g++ \
-    && rm -rf /var/lib/apt/lists/*
-
-# Copy requirements file
-COPY ../requirements.txt .
-
-# Install Python dependencies
+COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-
-# Copy source code
-COPY ../src/ ./src/
-COPY ../data/ ./data/
-COPY ../airflow_dags/ ./airflow_dags/
-
-# Create necessary directories
-RUN mkdir -p /app/outputs /app/logs /app/models /app/reports
-
-# Set permissions
-RUN chmod +x src/fraud_detector.py
-
-# Expose port for potential web interface
-EXPOSE 8080
-
-# Health check
-HEALTHCHECK --interval=30s --timeout=30s --start-period=5s --retries=3 \
-    CMD python -c "import src.fraud_detector; print('OK')" || exit 1
-
-# Default command
-CMD ["python", "-m", "src.fraud_detector", "--help"]
+COPY src ./src
+RUN useradd --create-home app && mkdir output && chown app output
+USER app
+ENTRYPOINT ["python", "-m", "src.pipeline"]
+CMD ["--help"]
