@@ -57,7 +57,7 @@ With Airflow, set `MICROLOAN_HOME` to this folder and copy or link `airflow_dags
 
 | File | What it does |
 |---|---|
-| `src/features.py` | Reads the CSV files with DuckDB and builds 31 columns per loan |
+| `src/features.py` | Reads the CSV files with DuckDB and builds 28 features per loan |
 | `src/model.py` | Trains an XGBoost model and tests it in two ways |
 | `src/pipeline.py` | Runs both steps from the command line |
 | `src/fraud_detector.py` | The original rule-based risk score, which explains single loans |
@@ -70,4 +70,4 @@ python -m pytest
 
 ## Background
 
-This grew out of a course project and research paper at the University of Windsor on using data warehousing to find risky microloans.
+This grew out of a six-person course project and research paper at the University of Windsor on using data warehousing to find risky microloans.
