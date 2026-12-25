@@ -1,4 +1,4 @@
-# Microloan Risk Detection
+# Microloan Fraud Detection
 
 This project finds small business loans that are likely to go unpaid. It reads all 11.4 million loans from the US Paycheck Protection Program (PPP), studies the ones between $10,000 and $20,000, and ranks them so a reviewer can start with the riskiest.
 
